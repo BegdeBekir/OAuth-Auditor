@@ -56,6 +56,9 @@ public class OAuthAuditorExtension implements BurpExtension {
     private ExecutorService pool;
     private ResultsTable flows;
     private ResultsTable redirectTests;
+    private ResultsTable metadata;
+    private final Set<String> metadataDone = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger md = new AtomicInteger();
     private final Set<String> seenFlows = ConcurrentHashMap.newKeySet();
     private final AtomicInteger n = new AtomicInteger();
     private final AtomicInteger m = new AtomicInteger();
@@ -78,9 +81,14 @@ public class OAuthAuditorExtension implements BurpExtension {
                     new Class<?>[]{Integer.class, String.class, String.class, Integer.class, String.class});
             redirectTests.persistIn("redirectTests");
             redirectTests.setColumnWidths(40, 180, 420, 60, 260);
+            metadata = new ResultsTable(api, new String[]{"#", "Metadata URL", "Issuer", "Findings"},
+                    new Class<?>[]{Integer.class, String.class, String.class, String.class});
+            metadata.persistIn("metadata");
+            metadata.setColumnWidths(40, 380, 260, 520);
             JTabbedPane tabs = new JTabbedPane();
             tabs.addTab("Observed flows", flows);
             tabs.addTab("redirect_uri tests", redirectTests);
+            tabs.addTab("Provider metadata", metadata);
             JPanel root = new JPanel(new BorderLayout());
             root.add(Ui.header("OAuth Auditor",
                     "Records every OAuth/OIDC authorization request seen in the Proxy with its weaknesses. Right-click an authorization request → "
@@ -141,6 +149,11 @@ public class OAuthAuditorExtension implements BurpExtension {
                             Issues.markResponse(rr, loc)));
                 }
             }
+            if (rr.response() != null && rr.response().statusCode() == 200 && looksJson(rr)) {
+                Map<String, Object> doc = io.github.begdebekir.burp.common.MiniJson.asObject(io.github.begdebekir.burp.common.MiniJson.tryParse(rr.response().bodyToString()));
+                for (OAuthLogic.Finding f : OAuthLogic.auditProviderMetadata(doc))
+                    issues.add(Issues.issue(f.name(), f.detail(), f.remediation(), BG, rr, sev(f.severity()), AuditIssueConfidence.FIRM, rr));
+            }
             String ref = req.headerValue("Referer");
             if (OAuthLogic.refererLeak(ref, req.httpService().host())) {
                 issues.add(Issues.issue("OAuth code or token leaked via Referer",
@@ -167,6 +180,7 @@ public class OAuthAuditorExtension implements BurpExtension {
         public AuditResult doCheck(HttpRequestResponse base, AuditInsertionPoint ip, Http http) {
             List<AuditIssue> all = new ArrayList<>(testRedirects(base, http, false));
             all.addAll(testFlow(base, http, false));
+            if (metadataDone.add(Net.origin(base.request()))) all.addAll(auditMetadata(base, http, true));
             return AuditResult.auditResult(all);
         }
 
@@ -251,6 +265,41 @@ public class OAuthAuditorExtension implements BurpExtension {
         return issues;
     }
 
+    static boolean looksJson(HttpRequestResponse rr) {
+        String ct = rr.response().headerValue("Content-Type");
+        String b = rr.response().bodyToString().stripLeading();
+        return (ct != null && ct.toLowerCase().contains("json")) || b.startsWith("{");
+    }
+
+    /** Fetches the host's OIDC / OAuth metadata documents and audits what they advertise. */
+    List<AuditIssue> auditMetadata(HttpRequestResponse base, Http http, boolean toTable) {
+        List<AuditIssue> issues = new ArrayList<>();
+        for (String path : OAuthLogic.DISCOVERY_PATHS) {
+            HttpRequest r = base.request().withMethod("GET").withPath(path).withBody("")
+                    .withRemovedHeader("Content-Type").withRemovedHeader("Content-Length");
+            HttpRequestResponse rr = Net.send(http, r);
+            if (rr == null || Net.status(rr) != 200) continue;
+            Map<String, Object> doc = io.github.begdebekir.burp.common.MiniJson.asObject(io.github.begdebekir.burp.common.MiniJson.tryParse(Net.body(rr)));
+            if (!OAuthLogic.isProviderMetadata(doc)) continue;
+            List<OAuthLogic.Finding> fs = OAuthLogic.auditProviderMetadata(doc);
+            List<String> names = new ArrayList<>();
+            boolean bad = false;
+            for (OAuthLogic.Finding f : fs) {
+                names.add(f.severity() + ": " + f.name().replaceFirst("^(OAuth|OIDC) provider ", ""));
+                bad |= f.severity() == OAuthLogic.Sev.HIGH || f.severity() == OAuthLogic.Sev.MEDIUM;
+                issues.add(Issues.issue(f.name(), f.detail() + "<br><br>Source: " + Issues.code(rr.request().url()), f.remediation(), BG, rr,
+                        sev(f.severity()), AuditIssueConfidence.FIRM, rr));
+            }
+            if (toTable && metadata != null) {
+                metadata.add(new Object[]{md.incrementAndGet(), rr.request().url(), String.valueOf(doc.get("issuer")),
+                        names.isEmpty() ? "none" : String.join("; ", names)}, bad ? ResultsTable.ORANGE : names.isEmpty() ? null : ResultsTable.YELLOW,
+                        "Metadata", rr);
+            }
+            break; // one document per host is enough
+        }
+        return issues;
+    }
+
     // ----------------------------------------------------- proxy recorder
 
     private final class Recorder implements HttpHandler {
@@ -287,7 +336,24 @@ public class OAuthAuditorExtension implements BurpExtension {
             event.messageEditorRequestResponse().ifPresent(x -> sel.add(x.requestResponse()));
             List<HttpRequestResponse> auth = new ArrayList<>();
             for (HttpRequestResponse rr : sel) if (OAuthLogic.isAuthorizationRequest(params(rr.request()))) auth.add(rr);
-            if (auth.isEmpty()) return List.of();
+            JMenuItem meta = new JMenuItem("OAuth Auditor: audit provider metadata (.well-known)");
+            meta.addActionListener(e -> {
+                Set<String> origins = new java.util.HashSet<>();
+                for (HttpRequestResponse rr : sel) {
+                    if (!origins.add(Net.origin(rr.request()))) continue;
+                    Workers.run(api, pool, () -> {
+                        for (AuditIssue i : auditMetadata(rr, api.http(), true)) {
+                            try {
+                                api.siteMap().add(i);
+                            } catch (Exception ignored) {
+                                // Community edition
+                            }
+                        }
+                    });
+                }
+            });
+            if (sel.isEmpty()) return List.of();
+            if (auth.isEmpty()) return List.of(meta);
             JMenuItem item = new JMenuItem("OAuth Auditor: test redirect_uri validation");
             item.addActionListener(e -> {
                 for (HttpRequestResponse rr : auth) {
@@ -316,7 +382,7 @@ public class OAuthAuditorExtension implements BurpExtension {
                     });
                 }
             });
-            return List.of(item, flow);
+            return List.of(item, flow, meta);
         }
     }
 }

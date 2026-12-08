@@ -19,6 +19,7 @@
 OAuth Auditor recognises OAuth 2.0 and OpenID Connect authorization flows in your traffic, records them in a
 dedicated table and flags the classic mistakes: missing `state`, missing PKCE, implicit flow, tokens in query strings,
 codes leaking through `Referer` — and then actively tests the authorization server's **redirect_uri** validation with ten bypass techniques.
+It also audits the provider's published **OpenID / OAuth metadata** for weak settings.
 
 ## Features
 
@@ -28,6 +29,7 @@ codes leaking through `Referer` — and then actively tests the authorization se
 - **redirect_uri bypass tester** (context menu + active scan) with 10 techniques:
   arbitrary host, allowed host as prefix / suffix, userinfo `@` confusion, backslash confusion, subdomain, path traversal, extra path segment, scheme downgrade, localhost.
 - A bypass is only reported when the server **redirects to the manipulated URI** (checked by origin), not just when it returns 200.
+- **Provider metadata audit** (new in 1.4): fetches `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server` (once per host in the active scan, from the context menu, or passively when the document passes through Proxy) and flags `none` as an ID-token algorithm, unsigned client assertions, PKCE limited to `plain` / not advertised, implicit and password grants, open dynamic client registration, `request_uri` without pre-registration and endpoints over plain HTTP. Results go to a *Provider metadata* tab.
 - **Flow tampering** (new in 1.2): switches `response_type` to `token` (implicit) and `code token` (hybrid), **removes PKCE** and **downgrades PKCE to `plain`**, and reports every weakened flow the server accepts (`OAuth flow weakness: …`). Runs from the context menu and the active scanner.
 - **Reports & saved results** (new in 1.2.1): *Export report…* writes an HTML or Markdown report with the request/response evidence of every finding, and the results tables are saved in the Burp project file, so they are still there after a restart.
 
@@ -38,6 +40,7 @@ OAUTH Scan runs automatic OAuth 2.0 / OpenID checks. OAuth Auditor adds a manual
 - **Flow recorder** listing every authorization request with its weaknesses (state, PKCE, implicit / hybrid flows, nonce).
 - **redirect_uri bypass tester** with 10 parser-confusion techniques, judged against a control request.
 - **Flow tampering**: response_type switching, PKCE removal and downgrade; leak detection for codes and tokens in Referer and redirects.
+- **Provider metadata audit** of the `.well-known` OpenID / OAuth configuration.
 
 ## How it works
 
@@ -65,6 +68,7 @@ For the redirect test the original authorization request is replayed with each m
 2. Open the **OAuth Auditor** tab: the flow is recorded and passive issues are shown.
 3. Right-click the authorization request (`/authorize?…`) → **OAuth Auditor: test redirect_uri validation**.
 4. Accepted variants appear in red in the *redirect_uri tests* table with the request/response pair.
+5. Right-click any request to the provider → **OAuth Auditor: audit provider metadata (.well-known)** to review its published configuration.
 
 ## Settings
 
@@ -85,6 +89,10 @@ Settings are stored with Burp's extension preferences and survive restarts.
 | OAuth code flow without PKCE / PKCE uses the plain method | Low |
 | OAuth redirect_uri over plain HTTP / OpenID Connect request without nonce | Low |
 | OAuth flow weakness: implicit / hybrid flow accepted, PKCE removed or downgraded | Medium–High |
+| OAuth provider metadata: `none` ID-token algorithm / unsigned client assertions | High |
+| OAuth provider metadata: PKCE only `plain` / endpoints over HTTP | Medium |
+| OAuth provider metadata: implicit or password grant, `plain` PKCE allowed, `request_uri` without registration | Low |
+| OAuth provider metadata: PKCE not advertised / dynamic client registration enabled | Information |
 
 Every issue includes a full description, remediation advice and highlighted request/response evidence.
 
@@ -92,9 +100,11 @@ Every issue includes a full description, remediation advice and highlighted requ
 
 | Capability | Professional | Community |
 |---|:---:|:---:|
-| OAuth Auditor tab, context menu, results table | ✅ | ✅ |
-| Automatic (Proxy-driven) analysis | ✅ | ✅ |
-| Scanner checks & issues in the Dashboard / Target tab | ✅ | — |
+| OAuth Auditor tab and context-menu actions | ✅ | ✅ |
+| Automatic analysis of Proxy traffic (records flows and flags weaknesses) | ✅ | ✅ |
+| Passive scan check (flow weaknesses, leaks, provider metadata) | ✅ | — |
+| Active scan check (redirect_uri bypasses, flow tampering, provider metadata) | ✅ | — |
+| Issues in the Dashboard / Target tab | ✅ | — |
 
 Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
 

@@ -225,4 +225,100 @@ public final class OAuthLogic {
         if (l.matches("(?s).*[?&#]error=.*")) return false;
         return l.matches("(?s).*[?&#]" + t.proof() + "=[^&#]{4,}.*");
     }
+
+    /** Well-known metadata documents of an authorization server, most specific first. */
+    public static final List<String> DISCOVERY_PATHS = List.of("/.well-known/openid-configuration", "/.well-known/oauth-authorization-server");
+
+    /** True when a JSON document looks like OIDC / OAuth authorization server metadata. */
+    public static boolean isProviderMetadata(Map<String, Object> m) {
+        return m != null && (m.containsKey("authorization_endpoint") || m.containsKey("token_endpoint")) && (m.containsKey("issuer") || m.containsKey("jwks_uri"));
+    }
+
+    /** Weaknesses advertised by provider metadata (RFC 8414 / OpenID Connect Discovery). No traffic needed. */
+    public static List<Finding> auditProviderMetadata(Map<String, Object> m) {
+        List<Finding> out = new ArrayList<>();
+        if (!isProviderMetadata(m)) return out;
+        List<String> idAlgs = strings(m.get("id_token_signing_alg_values_supported"));
+        if (idAlgs.stream().anyMatch(a -> a.equalsIgnoreCase("none"))) {
+            out.add(new Finding("OIDC provider allows unsigned ID tokens (alg none)", Sev.HIGH,
+                    "<code>id_token_signing_alg_values_supported</code> contains <code>none</code>. A client that accepts what the provider advertises "
+                            + "will accept unsigned ID tokens, so anyone can log in as any user.",
+                    "Remove <code>none</code> from the supported ID token algorithms; sign ID tokens with RS256 or ES256."));
+        }
+        List<String> pkce = strings(m.get("code_challenge_methods_supported"));
+        if (m.containsKey("code_challenge_methods_supported") && !pkce.isEmpty() && pkce.stream().noneMatch(a -> a.equalsIgnoreCase("S256"))) {
+            out.add(new Finding("OAuth provider only supports PKCE plain", Sev.MEDIUM,
+                    "<code>code_challenge_methods_supported</code> is <code>" + esc(String.join(", ", pkce)) + "</code>: the S256 method is missing, "
+                            + "so the code verifier travels in clear and PKCE gives no protection against intercepted requests.",
+                    "Support code_challenge_method=S256 and require it."));
+        } else if (pkce.stream().anyMatch(a -> a.equalsIgnoreCase("plain"))) {
+            out.add(new Finding("OAuth provider accepts PKCE plain", Sev.LOW,
+                    "The provider advertises <code>plain</code> next to S256, so a client or attacker can downgrade PKCE.",
+                    "Accept only code_challenge_method=S256."));
+        } else if (!m.containsKey("code_challenge_methods_supported")) {
+            out.add(new Finding("OAuth provider does not advertise PKCE", Sev.INFO,
+                    "The metadata has no <code>code_challenge_methods_supported</code>. Either PKCE is not supported or it is not published; "
+                            + "test the authorization endpoint with OAuth Auditor's flow tampering.",
+                    "Support PKCE with S256 for every client and publish it in the metadata."));
+        }
+        List<String> rts = strings(m.get("response_types_supported"));
+        List<String> implicit = new ArrayList<>();
+        for (String rt : rts) if ((" " + rt.toLowerCase() + " ").contains(" token ")) implicit.add(rt);
+        List<String> grants = strings(m.get("grant_types_supported"));
+        if (!implicit.isEmpty() || grants.stream().anyMatch(g -> g.equalsIgnoreCase("implicit"))) {
+            out.add(new Finding("OAuth provider enables the implicit flow", Sev.LOW,
+                    "Response types that return access tokens in the front channel are enabled: <code>" + esc(implicit.isEmpty() ? "implicit grant" : String.join(", ", implicit))
+                            + "</code>. Tokens leak through browser history, Referer headers and logs; the OAuth 2.0 Security BCP deprecates this flow.",
+                    "Disable token response types and the implicit grant; use the code flow with PKCE."));
+        }
+        if (grants.stream().anyMatch(g -> g.equalsIgnoreCase("password"))) {
+            out.add(new Finding("OAuth provider enables the password grant", Sev.LOW,
+                    "<code>grant_types_supported</code> contains <code>password</code> (resource owner password credentials). Clients see the user's password, "
+                            + "MFA is bypassed and the grant is a target for credential stuffing; OAuth 2.1 removes it.",
+                    "Disable the password grant."));
+        }
+        Object reg = m.get("registration_endpoint");
+        if (reg instanceof String r && !r.isBlank()) {
+            out.add(new Finding("OAuth dynamic client registration endpoint exposed", Sev.INFO,
+                    "The provider publishes a registration endpoint <code>" + esc(r) + "</code>. If it accepts registrations without an initial access token, "
+                            + "anyone can create clients with arbitrary redirect URIs and logo / policy URLs (phishing, SSRF through <code>logo_uri</code>, <code>jwks_uri</code> or <code>sector_identifier_uri</code>).",
+                    "Require an initial access token for registration, or disable dynamic registration."));
+        }
+        boolean requestUri = !Boolean.FALSE.equals(m.get("request_uri_parameter_supported")) && m.containsKey("authorization_endpoint")
+                && m.containsKey("request_uri_parameter_supported");
+        if (requestUri && !Boolean.TRUE.equals(m.get("require_request_uri_registration"))) {
+            out.add(new Finding("OIDC request_uri accepted without pre-registration", Sev.LOW,
+                    "<code>request_uri_parameter_supported</code> is true and <code>require_request_uri_registration</code> is not, so the provider "
+                            + "fetches request objects from URLs chosen by the client: a server-side request forgery surface. Test it with SSRF Hunter or a Collaborator URL.",
+                    "Require request_uri values to be pre-registered, or disable request_uri support."));
+        }
+        List<String> plain = new ArrayList<>();
+        for (String k : List.of("issuer", "authorization_endpoint", "token_endpoint", "userinfo_endpoint", "jwks_uri", "registration_endpoint", "end_session_endpoint")) {
+            Object v = m.get(k);
+            if (v instanceof String u && u.toLowerCase().startsWith("http://") && !u.toLowerCase().matches("http://(localhost|127\\.0\\.0\\.1)([:/].*)?"))
+                plain.add(k + " = " + u);
+        }
+        if (!plain.isEmpty()) {
+            out.add(new Finding("OAuth provider endpoints over plain HTTP", Sev.MEDIUM,
+                    "These endpoints use HTTP, so codes, tokens or keys travel unencrypted: <code>" + esc(String.join(", ", plain)) + "</code>.",
+                    "Serve every authorization server endpoint over HTTPS only."));
+        }
+        List<String> authMethods = strings(m.get("token_endpoint_auth_signing_alg_values_supported"));
+        if (authMethods.stream().anyMatch(a -> a.equalsIgnoreCase("none"))) {
+            out.add(new Finding("OAuth token endpoint accepts unsigned client assertions", Sev.HIGH,
+                    "<code>token_endpoint_auth_signing_alg_values_supported</code> contains <code>none</code>: client authentication JWTs need no signature.",
+                    "Remove none from the supported client assertion algorithms."));
+        }
+        return out;
+    }
+
+    static List<String> strings(Object o) {
+        List<String> out = new ArrayList<>();
+        if (o instanceof List<?> l) {
+            for (Object x : l) if (x != null) out.add(String.valueOf(x));
+        } else if (o instanceof String s) {
+            out.add(s);
+        }
+        return out;
+    }
 }
