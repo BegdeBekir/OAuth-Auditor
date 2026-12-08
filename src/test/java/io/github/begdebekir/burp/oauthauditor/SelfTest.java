@@ -36,6 +36,13 @@ public class SelfTest {
         T.check("same page accepted", OAuthLogic.accepted(200, "<form>login</form>", 200, "<form>login</form>", 1.0));
         T.check("error page rejected", !OAuthLogic.accepted(200, "<form>login</form>", 200, "Error: redirect_uri mismatch", 0.9));
         T.check("400 rejected", !OAuthLogic.accepted(200, "x", 400, "x", 1.0));
+        java.util.Map<String, String> fp = java.util.Map.of("response_type", "code", "client_id", "app", "code_challenge", "abc", "code_challenge_method", "S256");
+        java.util.List<OAuthLogic.Tamper> tm = OAuthLogic.flowTampering(fp);
+        T.eq("flow tampering: implicit, hybrid, PKCE removed, PKCE plain", 4, tm.size());
+        T.eq("rewrite: set + remove", "response_type=token&client_id=app", OAuthLogic.rewriteQuery("response_type=code&client_id=app&code_challenge=abc", java.util.Map.of("response_type", "token"), java.util.List.of("code_challenge")));
+        T.check("implicit worked when token in fragment", OAuthLogic.tamperWorked(tm.get(0), "https://c.example/cb#access_token=eyJabc123&token_type=bearer"));
+        T.check("error redirect is not success", !OAuthLogic.tamperWorked(tm.get(0), "https://c.example/cb#error=unsupported_response_type&access_token=xxxxx"));
+        T.check("PKCE removed worked when code issued", OAuthLogic.tamperWorked(tm.get(2), "https://c.example/cb?code=c0de12345&state=x"));
         T.done();
     }
 }

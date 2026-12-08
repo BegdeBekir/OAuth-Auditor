@@ -28,6 +28,7 @@ codes leaking through `Referer` — and then actively tests the authorization se
 - **redirect_uri bypass tester** (context menu + active scan) with 10 techniques:
   arbitrary host, allowed host as prefix / suffix, userinfo `@` confusion, backslash confusion, subdomain, path traversal, extra path segment, scheme downgrade, localhost.
 - A bypass is only reported when the server **redirects to the manipulated URI** (checked by origin), not just when it returns 200.
+- **Flow tampering** (new in 1.2): switches `response_type` to `token` (implicit) and `code token` (hybrid), **removes PKCE** and **downgrades PKCE to `plain`**, and reports every weakened flow the server accepts (`OAuth flow weakness: …`). Runs from the context menu and the active scanner.
 
 ## How it works
 
@@ -74,6 +75,7 @@ Settings are stored with Burp's extension preferences and survive restarts.
 | OAuth authorization request without state / OAuth state looks predictable | Medium |
 | OAuth code flow without PKCE / PKCE uses the plain method | Low |
 | OAuth redirect_uri over plain HTTP / OpenID Connect request without nonce | Low |
+| OAuth flow weakness: implicit / hybrid flow accepted, PKCE removed or downgraded | Medium–High |
 
 Every issue includes a full description, remediation advice and highlighted request/response evidence.
 

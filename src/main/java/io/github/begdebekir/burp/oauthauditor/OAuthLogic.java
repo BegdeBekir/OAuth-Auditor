@@ -162,4 +162,67 @@ public final class OAuthLogic {
     static String esc(String s) {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
+
+    // ------------------------------------------------ flow tampering
+
+    /** One manipulation of the authorization request: parameters to set / remove and what proves it worked. */
+    public record Tamper(String label, Map<String, String> set, List<String> remove, String proof, Sev severity, String detail, String fix) {}
+
+    public static List<Tamper> flowTampering(Map<String, String> p) {
+        List<Tamper> out = new ArrayList<>();
+        String rt = p.getOrDefault("response_type", "");
+        if (!rt.contains("token")) {
+            out.add(new Tamper("response_type=token (implicit flow)", Map.of("response_type", "token"), List.of(), "access_token", Sev.MEDIUM,
+                    "Changing response_type from '" + rt + "' to 'token' made the server return an access token directly in the redirect. "
+                            + "The implicit flow is enabled for this client: tokens travel in URLs, leak through history, Referer and redirects, "
+                            + "and combined with any redirect_uri weakness they are stolen without a code exchange.",
+                    "Disable the implicit and hybrid flows for this client; allow only response_type=code with PKCE."));
+            out.add(new Tamper("response_type=code token (hybrid flow)", Map.of("response_type", "code token"), List.of(), "access_token", Sev.MEDIUM,
+                    "The hybrid response type 'code token' is accepted, so an access token is issued in the front channel.",
+                    "Allow only response_type=code for this client."));
+        }
+        if (p.containsKey("code_challenge")) {
+            out.add(new Tamper("PKCE removed (no code_challenge)", Map.of(), List.of("code_challenge", "code_challenge_method"), "code", Sev.MEDIUM,
+                    "The legitimate client uses PKCE, but the server also issued an authorization code without any code_challenge. "
+                            + "PKCE is optional, so an attacker who intercepts or injects a code can redeem it without a verifier (PKCE downgrade).",
+                    "Require PKCE (S256) for every authorization request of public clients and reject requests without code_challenge."));
+            if (!"plain".equalsIgnoreCase(p.get("code_challenge_method"))) {
+                out.add(new Tamper("PKCE downgraded to plain", Map.of("code_challenge_method", "plain"), List.of(), "code", Sev.LOW,
+                        "The server accepted code_challenge_method=plain, where the challenge equals the verifier: anyone who sees the authorization "
+                                + "request learns the verifier.",
+                        "Accept only code_challenge_method=S256."));
+            }
+        }
+        return out;
+    }
+
+    /** Rewrites a raw query string: replaces / adds the given parameters (values URL-encoded) and drops the removed ones. */
+    public static String rewriteQuery(String rawQuery, Map<String, String> set, List<String> remove) {
+        List<String> parts = new ArrayList<>();
+        java.util.Set<String> done = new java.util.HashSet<>();
+        if (rawQuery != null && !rawQuery.isEmpty()) {
+            for (String kv : rawQuery.split("&")) {
+                if (kv.isEmpty()) continue;
+                String k = kv.contains("=") ? kv.substring(0, kv.indexOf('=')) : kv;
+                if (remove.contains(k)) continue;
+                if (set.containsKey(k)) {
+                    if (done.add(k)) parts.add(k + "=" + java.net.URLEncoder.encode(set.get(k), java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20"));
+                    continue;
+                }
+                parts.add(kv);
+            }
+        }
+        for (Map.Entry<String, String> e : set.entrySet()) {
+            if (done.add(e.getKey())) parts.add(e.getKey() + "=" + java.net.URLEncoder.encode(e.getValue(), java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20"));
+        }
+        return String.join("&", parts);
+    }
+
+    /** Did the tampered request get what it asked for (a token / a code) instead of an error? */
+    public static boolean tamperWorked(Tamper t, String location) {
+        if (location == null || location.isEmpty()) return false;
+        String l = location.toLowerCase(java.util.Locale.ROOT);
+        if (l.matches("(?s).*[?&#]error=.*")) return false;
+        return l.matches("(?s).*[?&#]" + t.proof() + "=[^&#]{4,}.*");
+    }
 }

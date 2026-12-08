@@ -29,6 +29,7 @@ import io.github.begdebekir.burp.common.Issues;
 import io.github.begdebekir.burp.common.Net;
 import io.github.begdebekir.burp.common.ResultsTable;
 import io.github.begdebekir.burp.common.Similarity;
+import io.github.begdebekir.burp.common.Text;
 import io.github.begdebekir.burp.common.Ui;
 import io.github.begdebekir.burp.common.Workers;
 
@@ -162,7 +163,9 @@ public class OAuthAuditorExtension implements BurpExtension {
 
         @Override
         public AuditResult doCheck(HttpRequestResponse base, AuditInsertionPoint ip, Http http) {
-            return AuditResult.auditResult(testRedirects(base, http, false));
+            List<AuditIssue> all = new ArrayList<>(testRedirects(base, http, false));
+            all.addAll(testFlow(base, http, false));
+            return AuditResult.auditResult(all);
         }
 
         @Override
@@ -218,6 +221,34 @@ public class OAuthAuditorExtension implements BurpExtension {
         return issues;
     }
 
+    /** Flow tampering: implicit / hybrid response types and PKCE downgrade, judged by what the redirect actually carries. */
+    List<AuditIssue> testFlow(HttpRequestResponse base, Http http, boolean toTable) {
+        List<AuditIssue> issues = new ArrayList<>();
+        HttpRequest req = base.request();
+        Map<String, String> p = params(req);
+        if (!OAuthLogic.isAuthorizationRequest(p) || !req.method().equalsIgnoreCase("GET")) return issues;
+        for (OAuthLogic.Tamper t : OAuthLogic.flowTampering(p)) {
+            HttpRequest attack = req.withPath(req.pathWithoutQuery() + "?" + OAuthLogic.rewriteQuery(req.query(), t.set(), t.remove()));
+            HttpRequestResponse rr = Net.send(http, attack);
+            if (rr == null) continue;
+            String loc = rr.response().headerValue("Location");
+            boolean worked = OAuthLogic.tamperWorked(t, loc);
+            if (toTable && redirectTests != null) {
+                redirectTests.add(new Object[]{m.incrementAndGet(), "Flow: " + t.label(), loc == null ? "-" : Text.truncate(loc, 120), Net.status(rr),
+                                worked ? "ACCEPTED — " + t.proof() + " issued" : "Rejected"},
+                        worked ? (t.severity() == OAuthLogic.Sev.LOW ? ResultsTable.YELLOW : ResultsTable.ORANGE) : null,
+                        new LinkedHashMap<>(Map.of("Test", rr)));
+            }
+            if (!worked) continue;
+            issues.add(Issues.issue("OAuth flow weakness: " + t.label(),
+                    Text.html(t.detail()) + "<br><br>Redirect: " + Issues.code(Text.truncate(loc, 300)),
+                    Text.html(t.fix()), BG, base,
+                    t.severity() == OAuthLogic.Sev.MEDIUM ? AuditIssueSeverity.MEDIUM : AuditIssueSeverity.LOW, AuditIssueConfidence.FIRM,
+                    Issues.mark(rr, t.proof() + "=", t.proof() + "=")));
+        }
+        return issues;
+    }
+
     // ----------------------------------------------------- proxy recorder
 
     private final class Recorder implements HttpHandler {
@@ -269,7 +300,21 @@ public class OAuthAuditorExtension implements BurpExtension {
                     });
                 }
             });
-            return List.of(item);
+            JMenuItem flow = new JMenuItem("OAuth Auditor: test flow tampering (implicit / hybrid / PKCE downgrade)");
+            flow.addActionListener(e -> {
+                for (HttpRequestResponse rr : auth) {
+                    Workers.run(api, pool, () -> {
+                        for (AuditIssue i : testFlow(rr, api.http(), true)) {
+                            try {
+                                api.siteMap().add(i);
+                            } catch (Exception ignored) {
+                                // Community edition
+                            }
+                        }
+                    });
+                }
+            });
+            return List.of(item, flow);
         }
     }
 }
