@@ -1,6 +1,6 @@
-package com.begdebekir.burp.oauthauditor;
+package io.github.begdebekir.burp.oauthauditor;
 
-import com.begdebekir.burp.test.T;
+import io.github.begdebekir.burp.test.T;
 
 import java.util.List;
 import java.util.Map;

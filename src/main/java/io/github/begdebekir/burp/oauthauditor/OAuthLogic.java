@@ -1,4 +1,4 @@
-package com.begdebekir.burp.oauthauditor;
+package io.github.begdebekir.burp.oauthauditor;
 
 import java.net.URI;
 import java.util.ArrayList;
