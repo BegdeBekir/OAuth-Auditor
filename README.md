@@ -31,6 +31,14 @@ codes leaking through `Referer` — and then actively tests the authorization se
 - **Flow tampering** (new in 1.2): switches `response_type` to `token` (implicit) and `code token` (hybrid), **removes PKCE** and **downgrades PKCE to `plain`**, and reports every weakened flow the server accepts (`OAuth flow weakness: …`). Runs from the context menu and the active scanner.
 - **Reports & saved results** (new in 1.2.1): *Export report…* writes an HTML or Markdown report with the request/response evidence of every finding, and the results tables are saved in the Burp project file, so they are still there after a restart.
 
+## Compared with similar extensions
+
+OAUTH Scan runs automatic OAuth 2.0 / OpenID checks. OAuth Auditor adds a manual-testing view and active flow tampering:
+
+- **Flow recorder** listing every authorization request with its weaknesses (state, PKCE, implicit / hybrid flows, nonce).
+- **redirect_uri bypass tester** with 10 parser-confusion techniques, judged against a control request.
+- **Flow tampering**: response_type switching, PKCE removal and downgrade; leak detection for codes and tokens in Referer and redirects.
+
 ## How it works
 
 For the redirect test the original authorization request is replayed with each manipulated `redirect_uri`. The
@@ -90,6 +98,14 @@ Every issue includes a full description, remediation advice and highlighted requ
 
 Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
 
+## Security and performance
+
+- **Burp networking only**: every request goes through Burp (upstream proxies, session handling rules and scope apply).
+- **No work on Burp's UI or HTTP threads**: network activity runs in background workers that stop when the extension is unloaded.
+- **Large projects**: evidence is kept in Burp temporary files, site-map walks are limited to the target scope.
+- **Hostile targets**: values from HTTP traffic are never rendered as HTML in the extension's UI, issues or reports.
+- **Offline**: no online service is needed; everything ships in the JAR.
+
 ## Building from source
 
 Requires a JDK **17 or newer** (`javac`, `jar` on `PATH`). Nothing else: the build script downloads the Montoya API from Maven Central,
@@ -146,7 +162,7 @@ build.sh / build.ps1                         one-command build without Maven
 | [HeaderHavoc](https://github.com/BegdeBekir/HeaderHavoc) | CORS misconfiguration & Host header injection scanner |
 | [CachePoison-Probe](https://github.com/BegdeBekir/CachePoison-Probe) | Web cache poisoning & web cache deception |
 | [RaceForge](https://github.com/BegdeBekir/RaceForge) | Race condition / TOCTOU tester (single-packet attack) |
-| [GraphQL-Raider](https://github.com/BegdeBekir/GraphQL-Raider) | GraphQL security testing & schema explorer |
+| [GraphQL-Auditor](https://github.com/BegdeBekir/GraphQL-Auditor) | GraphQL security testing & schema explorer |
 | [SecretSweep](https://github.com/BegdeBekir/SecretSweep) | Secrets, API keys & endpoint discovery in responses |
 | [TakeoverWatch](https://github.com/BegdeBekir/TakeoverWatch) | Subdomain takeover detection (CNAME + fingerprints) |
 | [UploadBreaker](https://github.com/BegdeBekir/UploadBreaker) | File upload restriction bypass & RCE confirmation |
