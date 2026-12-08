@@ -29,6 +29,7 @@ codes leaking through `Referer` — and then actively tests the authorization se
   arbitrary host, allowed host as prefix / suffix, userinfo `@` confusion, backslash confusion, subdomain, path traversal, extra path segment, scheme downgrade, localhost.
 - A bypass is only reported when the server **redirects to the manipulated URI** (checked by origin), not just when it returns 200.
 - **Flow tampering** (new in 1.2): switches `response_type` to `token` (implicit) and `code token` (hybrid), **removes PKCE** and **downgrades PKCE to `plain`**, and reports every weakened flow the server accepts (`OAuth flow weakness: …`). Runs from the context menu and the active scanner.
+- **Reports & saved results** (new in 1.2.1): *Export report…* writes an HTML or Markdown report with the request/response evidence of every finding, and the results tables are saved in the Burp project file, so they are still there after a restart.
 
 ## How it works
 
@@ -87,7 +88,7 @@ Every issue includes a full description, remediation advice and highlighted requ
 | Automatic (Proxy-driven) analysis | ✅ | ✅ |
 | Scanner checks & issues in the Dashboard / Target tab | ✅ | — |
 
-Community users get every result in the extension's own table — use *Export CSV* to keep them.
+Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
 
 ## Building from source
 

@@ -7,7 +7,7 @@
 
     <groupId>io.github.begdebekir</groupId>
     <artifactId>oauth-auditor</artifactId>
-    <version>1.2.0</version>
+    <version>1.2.1</version>
     <packaging>jar</packaging>
     <name>OAuth-Auditor</name>
     <description>OAuth 2.0 / OIDC misconfiguration and redirect_uri bypass tester</description>

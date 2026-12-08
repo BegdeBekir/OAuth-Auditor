@@ -72,9 +72,11 @@ public class OAuthAuditorExtension implements BurpExtension {
         SwingUtilities.invokeLater(() -> {
             flows = new ResultsTable(api, new String[]{"#", "Client", "response_type", "redirect_uri", "Findings", "URL"},
                     new Class<?>[]{Integer.class, String.class, String.class, String.class, String.class, String.class});
+            flows.persistIn("flows");
             flows.setColumnWidths(40, 140, 110, 280, 380, 300);
             redirectTests = new ResultsTable(api, new String[]{"#", "Variant", "redirect_uri sent", "Status", "Result"},
                     new Class<?>[]{Integer.class, String.class, String.class, Integer.class, String.class});
+            redirectTests.persistIn("redirectTests");
             redirectTests.setColumnWidths(40, 180, 420, 60, 260);
             JTabbedPane tabs = new JTabbedPane();
             tabs.addTab("Observed flows", flows);
