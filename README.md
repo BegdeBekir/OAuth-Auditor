@@ -1,11 +1,11 @@
 <div align="center">
 
-# OAuth-Auditor
+# ScopeMatrix
 
-**OAuth 2.0 / OpenID Connect flow auditor — passive flow analysis and active redirect_uri bypass testing.**
+**Tests whether an API really enforces the scope, audience, client and expiry of OAuth 2.0 access tokens, and shows the result as a token × endpoint matrix.**
 
-[![build](https://github.com/BegdeBekir/OAuth-Auditor/actions/workflows/build.yml/badge.svg)](https://github.com/BegdeBekir/OAuth-Auditor/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/BegdeBekir/OAuth-Auditor?label=release&color=orange)](https://github.com/BegdeBekir/OAuth-Auditor/releases/latest)
+[![build](https://github.com/BegdeBekir/ScopeMatrix/actions/workflows/build.yml/badge.svg)](https://github.com/BegdeBekir/ScopeMatrix/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/BegdeBekir/ScopeMatrix?label=release&color=orange)](https://github.com/BegdeBekir/ScopeMatrix/releases/latest)
 ![Burp Suite](https://img.shields.io/badge/Burp%20Suite-Montoya%20API-FF6633)
 ![Java](https://img.shields.io/badge/Java-17%2B-007396)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -16,46 +16,55 @@
 
 ---
 
-OAuth Auditor recognises OAuth 2.0 and OpenID Connect authorization flows in your traffic, records them in a
-dedicated table and flags the classic mistakes: missing `state`, missing PKCE, implicit flow, tokens in query strings,
-codes leaking through `Referer` — and then actively tests the authorization server's **redirect_uri** validation with ten bypass techniques.
-It also audits the provider's published **OpenID / OAuth metadata** for weak settings.
+ScopeMatrix tests one thing: does the **API (the resource server) enforce the limits of an OAuth 2.0
+access token**? You define several tokens: the owner's full token, a **read-only** token, a token issued for
+**another audience or client**, an **expired** token, a token from **another tenant**. ScopeMatrix replays API requests
+with each of them and builds a **token × endpoint matrix** of ACCEPTED / REJECTED / UNKNOWN cells. Every cell is
+decided against two baselines (owner token and no token), and an ACCEPTED cell is **flagged automatically** when the
+token's own claims say the API should have refused it: an expired token, another audience, a non-allowed client,
+another issuer/tenant, or a read-only scope used for a write.
 
 ## Features
 
-- **Flow recorder**: every authorization request (`response_type=` + `client_id=`) seen in Proxy is listed with client, response type, PKCE and state.
-- **Passive findings**: missing `state` (login CSRF), missing PKCE, PKCE `plain` method, **implicit flow** (`token` / `id_token`), `response_mode=query` for tokens, non-HTTPS `redirect_uri`, missing `nonce` for OIDC.
-- **Leak detection**: codes / tokens in `Location` fragments sent to third parties, and **codes or tokens leaked via Referer** to other hosts.
-- **redirect_uri bypass tester** (context menu + active scan) with 10 techniques:
-  arbitrary host, allowed host as prefix / suffix, userinfo `@` confusion, backslash confusion, subdomain, path traversal, extra path segment, scheme downgrade, localhost.
-- A bypass is only reported when the server **redirects to the manipulated URI** (checked by origin), not just when it returns 200.
-- **Provider metadata audit** (new in 1.4): fetches `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server` (once per host in the active scan, from the context menu, or passively when the document passes through Proxy) and flags `none` as an ID-token algorithm, unsigned client assertions, PKCE limited to `plain` / not advertised, implicit and password grants, open dynamic client registration, `request_uri` without pre-registration and endpoints over plain HTTP. Results go to a *Provider metadata* tab.
-- **Flow tampering** (new in 1.2): switches `response_type` to `token` (implicit) and `code token` (hybrid), **removes PKCE** and **downgrades PKCE to `plain`**, and reports every weakened flow the server accepts (`OAuth flow weakness: …`). Runs from the context menu and the active scanner.
-- **Reports & saved results** (new in 1.2.1): *Export report…* writes an HTML or Markdown report with the request/response evidence of every finding, and the results tables are saved in the Burp project file, so they are still there after a restart.
+- **Tokens as `[name]` blocks**: each block holds the header(s) that carry the token (`Authorization: Bearer …`, a cookie, an API-key header) and optional `@` directives (`@owner`, `@scope`, `@aud`, `@client`, `@iss`, `@tenant`, `@exp`, `@expired`, `@expect reject`).
+- **JWT claims decoded** (no signature check needed): `scope`/`scp`, `aud`, `azp`/`client_id`, `iss`, `tid`, `exp`, shown in a *Decoded claims* panel; opaque tokens get their claims from the directives.
+- **Baseline first**: the owner token must succeed and the request without a token must fail; otherwise the endpoint is reported **UNUSABLE** with the reason instead of producing meaningless cells.
+- **Cell verdicts by response comparison**: 401/403, `WWW-Authenticate` errors, login redirects and auth-error bodies (even behind a 200) are REJECTED; the owner's status class with a matching response is ACCEPTED; anything in between is UNKNOWN.
+- **Automatic flags for the clear cases**: expired token accepted, token for another audience accepted, token from another issuer/tenant accepted, read-only-scope token accepted on POST/PUT/PATCH/DELETE (High); a non-allowed client (when you list the allowed clients) and tokens you marked `@expect reject` are also flagged.
+- **Optional write confirmation**: for accepted writes, reads the resource back as the owner before and after to show the write really changed state.
+- **Batch mode**: build the matrix for every in-scope API request in Proxy history that carries the owner's token header (reads only unless writes are allowed; DELETE never; capped).
+- Matrix tab with **CSV / Markdown / HTML export**, per-cell evidence (owner, no-token and token requests), Burp scanner issues for flagged cells, results and tokens saved in the project.
 
 ## Compared with similar extensions
 
-OAUTH Scan runs automatic OAuth 2.0 / OpenID checks. OAuth Auditor adds a manual-testing view and active flow tampering:
+**OAUTH Scan** audits the OAuth authorization **flow** (redirect_uri validation, state/nonce/PKCE, code replay, provider metadata). **JWT Editor** and **JSON Web Tokens** edit and attack token **signatures**. **Autorize**, **Auth Analyzer** and **AuthMatrix** compare **user sessions** for access control. None of them asks whether the **API accepts a valid token that it should refuse because of the token's own limits**. ScopeMatrix does only that:
 
-- **Flow recorder** listing every authorization request with its weaknesses (state, PKCE, implicit / hybrid flows, nonce).
-- **redirect_uri bypass tester** with 10 parser-confusion techniques, judged against a control request.
-- **Flow tampering**: response_type switching, PKCE removal and downgrade; leak detection for codes and tokens in Referer and redirects.
-- **Provider metadata audit** of the `.well-known` OpenID / OAuth configuration.
+- It replays API requests with a set of tokens and builds a **token × endpoint matrix** of ACCEPTED / REJECTED cells, decided against an owner-token and a no-token baseline.
+- It reads each token's **scope, audience, client, issuer and expiry** and flags the clear failures automatically: an **expired** token, a token for **another audience**, a **read-only** token on a **write**, a token from **another tenant**.
+- It does not test the authorization flow or token signatures; it is complementary to those extensions.
 
 ## How it works
 
-For the redirect test the original authorization request is replayed with each manipulated `redirect_uri`. The
-`Location` header (and meta-refresh / JS redirects in the body) is parsed and compared with the attacker-controlled origin
-`oauth-auditor-attacker.example`. Only real redirects to that origin (or the manipulated path) count as accepted.
+1. For a chosen request ScopeMatrix sends it with the **owner token** and with **no token**. If the owner is not accepted, or the no-token request is answered the same, the endpoint is **UNUSABLE** for the test.
+2. It replays the request with **every other token** (only the token headers change) and classifies each response against the two baselines.
+3. ACCEPTED cells are checked against the token's own claims and the API's audience (the setting, or the owner token's `aud`).
+
+| Cell | Meaning |
+|---|---|
+| **ACCEPTED [flag]** | Accepted although the token's claims say it must not be: `expired`, `other-audience`, `other-client`, `other-issuer`, `readonly-write`, `expected-reject`. Reported as an issue. |
+| **ACCEPTED** | Treated like the owner token; the token's claims do not forbid it (e.g. a read-only token on a GET). Your call. |
+| **REJECTED** | 401/403, a `WWW-Authenticate` error, a login redirect, an auth-error body, or the same answer as without a token. |
+| **UNKNOWN** | A different success response (filtered data?) or another error status. |
+| **UNUSABLE** | The baseline failed: the owner token is refused or the endpoint needs no token. |
 
 ## Installation
 
 ### Prebuilt JAR (recommended)
 
-1. Download **`OAuth-Auditor.jar`** from the [latest release](https://github.com/BegdeBekir/OAuth-Auditor/releases/latest).
+1. Download **`ScopeMatrix.jar`** from the [latest release](https://github.com/BegdeBekir/ScopeMatrix/releases/latest).
 2. In Burp Suite open **Extensions → Installed → Add**.
 3. Set **Extension type** to **Java**, select the downloaded JAR and click **Next**.
-4. The extension loads without errors and a **OAuth Auditor** tab appears in Burp's main window.
+4. The extension loads without errors and a **ScopeMatrix** tab appears in Burp's main window.
 
 ### Requirements
 
@@ -64,35 +73,29 @@ For the redirect test the original authorization request is replayed with each m
 
 ## Usage
 
-1. Proxy a login through the OAuth provider ("Sign in with …").
-2. Open the **OAuth Auditor** tab: the flow is recorded and passive issues are shown.
-3. Right-click the authorization request (`/authorize?…`) → **OAuth Auditor: test redirect_uri validation**.
-4. Accepted variants appear in red in the *redirect_uri tests* table with the request/response pair.
-5. Right-click any request to the provider → **OAuth Auditor: audit provider metadata (.well-known)** to review its published configuration.
+1. Obtain the tokens you want to compare (the owner's full token and narrower or foreign ones) from your OAuth provider or test accounts.
+2. Open the **ScopeMatrix** tab and paste them as `[name]` blocks in *Tokens*; mark the full token with `@owner` (or put it first). Click **Parse tokens** to check the decoded claims, then **Save settings**.
+3. Right-click one or more API requests anywhere in Burp → **ScopeMatrix: build token matrix**. To import the `Authorization` header of a request as a new token, use **ScopeMatrix: import token from this request**.
+4. Read the **Matrix** tab (rows = endpoints, columns = tokens); red cells are flagged. The **Cells** tab holds the evidence for every cell.
+5. Optional: **Run on Proxy history** for every in-scope, token-carrying API request; tick *Include POST/PUT/PATCH from Proxy history* to include writes.
 
 ## Settings
 
-No settings — passive analysis is automatic, active tests run from the context menu or the active scanner.
+- **Tokens** — `[name]` blocks of headers plus `@` directives; saved in the Burp project, not in global preferences.
+- **API audience** — the `aud` this API should require; blank = the owner token's `aud`.
+- **Allowed client ids** — optional; when set, tokens of other clients are flagged.
+- **Extra headers to strip** — removed for the no-token baseline and before each token is applied (in addition to the tokens' own headers).
+- **Write read-back path** — optional path read by the write confirmation (default: the same path).
+- **Match threshold**, **Delay (ms)**, **Clock skew (s)** for `exp`, **Max endpoints** for batch mode.
+- **Confirm accepted writes with an owner read-back**, **Allow replaying DELETE requests** (off), **Include POST/PUT/PATCH from Proxy history** (off), **Only in-scope requests** (on), **Report flagged cells as Burp issues** (on).
+
+Nothing is sent until you choose the context-menu action or the batch button. Scanner issues need Burp Suite Professional; everything else works in Community.
 
 Settings are stored with Burp's extension preferences and survive restarts.
 
 ## Reported issues
 
-| Issue | Severity |
-|---|---|
-| OAuth redirect_uri validation bypass: *technique* | High |
-| OAuth code or token leaked via Referer | High |
-| OAuth code/token sent to an HTTP redirect_uri | High |
-| OAuth implicit / hybrid flow returns tokens in the front channel | Medium |
-| OAuth token returned in redirect query string / Tokens requested in the query string | Medium |
-| OAuth authorization request without state / OAuth state looks predictable | Medium |
-| OAuth code flow without PKCE / PKCE uses the plain method | Low |
-| OAuth redirect_uri over plain HTTP / OpenID Connect request without nonce | Low |
-| OAuth flow weakness: implicit / hybrid flow accepted, PKCE removed or downgraded | Medium–High |
-| OAuth provider metadata: `none` ID-token algorithm / unsigned client assertions | High |
-| OAuth provider metadata: PKCE only `plain` / endpoints over HTTP | Medium |
-| OAuth provider metadata: implicit or password grant, `plain` PKCE allowed, `request_uri` without registration | Low |
-| OAuth provider metadata: PKCE not advertised / dynamic client registration enabled | Information |
+Expired OAuth access token accepted (High); OAuth access token for another audience accepted (High); OAuth access token of another client accepted (High, with an allowed-client list); OAuth access token from another issuer or tenant accepted (High); Read-only scope OAuth token accepted on a write (High); OAuth access token accepted against expectation (Medium, tokens marked `@expect reject`).
 
 Every issue includes a full description, remediation advice and highlighted request/response evidence.
 
@@ -100,10 +103,7 @@ Every issue includes a full description, remediation advice and highlighted requ
 
 | Capability | Professional | Community |
 |---|:---:|:---:|
-| OAuth Auditor tab and context-menu actions | ✅ | ✅ |
-| Automatic analysis of Proxy traffic (records flows and flags weaknesses) | ✅ | ✅ |
-| Passive scan check (flow weaknesses, leaks, provider metadata) | ✅ | — |
-| Active scan check (redirect_uri bypasses, flow tampering, provider metadata) | ✅ | — |
+| ScopeMatrix tab and context-menu actions | ✅ | ✅ |
 | Issues in the Dashboard / Target tab | ✅ | — |
 
 Every results table has **Export report…** (an HTML or Markdown report with the request/response evidence of each finding) and *Export CSV*. Results are also saved in the Burp project file and restored when Burp or the extension restarts (Community edition only has temporary projects, so export a report to keep them).
@@ -119,11 +119,11 @@ Every results table has **Export report…** (an HTML or Markdown report with th
 ## Building from source
 
 Requires a JDK **17 or newer** (`javac`, `jar` on `PATH`). Nothing else: the build script downloads the Montoya API from Maven Central,
-compiles, runs the self-tests and writes `build/OAuth-Auditor.jar`.
+compiles, runs the self-tests and writes `build/ScopeMatrix.jar`.
 
 ```bash
-git clone https://github.com/BegdeBekir/OAuth-Auditor.git
-cd OAuth-Auditor
+git clone https://github.com/BegdeBekir/ScopeMatrix.git
+cd ScopeMatrix
 ./build.sh          # Linux, macOS, Git Bash
 ```
 
@@ -137,20 +137,20 @@ The repository is a standard Maven project (`pom.xml`), so it opens directly in 
 *File → Open →* select the cloned folder. The Montoya API is a `provided` dependency — compiled against, never bundled.
 
 ```bash
-mvn package         # compiles, runs the self-tests, writes target/OAuth-Auditor.jar
+mvn package         # compiles, runs the self-tests, writes target/ScopeMatrix.jar
 mvn package -DskipTests
 ```
 
-The Java package is `io.github.begdebekir.burp.oauthauditor` (reverse-DNS of the author's GitHub Pages domain), so it never clashes with
+The Java package is `io.github.begdebekir.burp.scopematrix` (reverse-DNS of the author's GitHub Pages domain), so it never clashes with
 other extensions loaded in the same Burp instance.
 
 The detection logic lives in plain Java classes that are covered by `src/test/java/.../SelfTest.java`; the same tests run in
-[GitHub Actions](https://github.com/BegdeBekir/OAuth-Auditor/actions) on every push.
+[GitHub Actions](https://github.com/BegdeBekir/ScopeMatrix/actions) on every push.
 
 ### Project layout
 
 ```
-src/main/java/io/github/begdebekir/burp/oauthauditor/    extension + detection logic
+src/main/java/io/github/begdebekir/burp/scopematrix/    extension + detection logic
 src/main/java/io/github/begdebekir/burp/common/   shared helpers (results table, issues, HTTP, similarity, JSON)
 src/test/java/                               dependency-free self-tests
 pom.xml                                      Maven build (IDE import, `mvn package`)
@@ -161,21 +161,21 @@ build.sh / build.ps1                         one-command build without Maven
 
 | Extension | What it does |
 |---|---|
-| [AuthGuard](https://github.com/BegdeBekir/AuthGuard) | Autorize-style IDOR / broken access control detection |
-| [JWT-Forge](https://github.com/BegdeBekir/JWT-Forge) | JWT editor, cracker and automatic JWT attack scanner |
-| **OAuth-Auditor** (this one) | OAuth 2.0 / OIDC misconfiguration and redirect_uri bypass tester |
-| [ForbiddenBreaker](https://github.com/BegdeBekir/ForbiddenBreaker) | 401 / 403 access-restriction bypass tester |
-| [ReflectScope](https://github.com/BegdeBekir/ReflectScope) | Context-aware reflected input & XSS surface mapper |
+| [WriteProof](https://github.com/BegdeBekir/WriteProof) | Verify broken access control on writes (POST/PUT/PATCH/DELETE) by reading the resource back |
+| [SessionLifecycle](https://github.com/BegdeBekir/SessionLifecycle) | Verify sessions/tokens die on logout, password change, expiry, fixation and refresh reuse |
+| **ScopeMatrix** (this one) | Test if an API enforces OAuth token scope, audience, client and expiry (token × endpoint) |
+| [ForbiddenMapper](https://github.com/BegdeBekir/ForbiddenMapper) | Map the content behind a 401/403 and find children where access control is not enforced |
+| [InputTrail](https://github.com/BegdeBekir/InputTrail) | Map where an input resurfaces across the app: stored XSS and CSV injection sinks |
 | [TemplateTrap](https://github.com/BegdeBekir/TemplateTrap) | SSTI detection and template-engine fingerprinting |
-| [SSRF-Hunter](https://github.com/BegdeBekir/SSRF-Hunter) | Out-of-band SSRF & open-redirect detection with Collaborator |
-| [ParamPhantom](https://github.com/BegdeBekir/ParamPhantom) | Hidden parameter discovery & mass assignment |
-| [HeaderHavoc](https://github.com/BegdeBekir/HeaderHavoc) | CORS misconfiguration & Host header injection scanner |
-| [CachePoison-Probe](https://github.com/BegdeBekir/CachePoison-Probe) | Web cache poisoning & web cache deception |
-| [RaceForge](https://github.com/BegdeBekir/RaceForge) | Race condition / TOCTOU tester (single-packet attack) |
-| [GraphQL-Auditor](https://github.com/BegdeBekir/GraphQL-Auditor) | GraphQL security testing & schema explorer |
-| [SecretSweep](https://github.com/BegdeBekir/SecretSweep) | Secrets, API keys & endpoint discovery in responses |
+| [SSRF-Pivot](https://github.com/BegdeBekir/SSRF-Pivot) | Map what a confirmed SSRF can reach and test whether its URL filter is consistent |
+| [PropertyScope](https://github.com/BegdeBekir/PropertyScope) | Find over-exposed and mass-assignable JSON object properties (OWASP API3:2023) |
+| [ResetPoison](https://github.com/BegdeBekir/ResetPoison) | Prove password-reset link poisoning with Burp Collaborator, one host input at a time |
+| [CacheKey-Mapper](https://github.com/BegdeBekir/CacheKey-Mapper) | Map what a web cache keys on: params, query, path case, slash, Host port, headers, TTL |
+| [RaceForge](https://github.com/BegdeBekir/RaceForge) | Find race candidates, confirm races by state read-back, test attempt-limit bypass races |
+| [GraphQL-AccessMatrix](https://github.com/BegdeBekir/GraphQL-AccessMatrix) | Role-based access-control matrix for GraphQL operations, fields and Relay objects |
+| [ChunkHunter](https://github.com/BegdeBekir/ChunkHunter) | Find and read the SPA JavaScript chunks your browser never loaded (webpack, Vite, Next.js) |
 | [TakeoverWatch](https://github.com/BegdeBekir/TakeoverWatch) | Subdomain takeover detection (CNAME + fingerprints) |
-| [UploadBreaker](https://github.com/BegdeBekir/UploadBreaker) | File upload restriction bypass & RCE confirmation |
+| [UploadExposure](https://github.com/BegdeBekir/UploadExposure) | Audit stored uploads: access control, predictable names, headers, EXIF, signed URLs |
 
 ## Legal disclaimer
 

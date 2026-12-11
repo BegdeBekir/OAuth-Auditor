@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Maven build for IDEs (IntelliJ IDEA, Eclipse, VS Code) and CI. `mvn package` runs the self-tests and writes target/OAuth-Auditor.jar -->
+<!-- Maven build for IDEs (IntelliJ IDEA, Eclipse, VS Code) and CI. `mvn package` runs the self-tests and writes target/ScopeMatrix.jar -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>io.github.begdebekir</groupId>
-    <artifactId>oauth-auditor</artifactId>
-    <version>1.4.0</version>
+    <artifactId>scopematrix</artifactId>
+    <version>2.0.0</version>
     <packaging>jar</packaging>
-    <name>OAuth-Auditor</name>
-    <description>OAuth 2.0 / OIDC misconfiguration and redirect_uri bypass tester</description>
-    <url>https://github.com/BegdeBekir/OAuth-Auditor</url>
+    <name>ScopeMatrix</name>
+    <description>Test if an API enforces OAuth token scope, audience, client and expiry (token × endpoint)</description>
+    <url>https://github.com/BegdeBekir/ScopeMatrix</url>
 
     <licenses>
         <license>
@@ -38,7 +38,7 @@
     </dependencies>
 
     <build>
-        <finalName>OAuth-Auditor</finalName>
+        <finalName>ScopeMatrix</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -65,7 +65,7 @@
                                 <argument>-Djava.awt.headless=true</argument>
                                 <argument>-classpath</argument>
                                 <classpath/>
-                                <argument>io.github.begdebekir.burp.oauthauditor.SelfTest</argument>
+                                <argument>io.github.begdebekir.burp.scopematrix.SelfTest</argument>
                             </arguments>
                         </configuration>
                     </execution>
